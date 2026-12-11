@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A4 Seite vervielfachen</title>
+<style>
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #f3f4f6;
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 40px 16px;
+    color: #111827;
+    box-sizing: border-box;
+  }
+  .card {
+    background: #fff;
+    border-radius: 12px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    padding: 32px;
+    max-width: 560px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  .hint { color: #4b5563; margin: 0 0 24px; font-size: 0.95rem; line-height: 1.4; }
+  #drop {
+    display: block;
+    border: 2px dashed #9ca3af;
+    border-radius: 10px;
+    padding: 40px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s;
+  }
+  #drop.over { border-color: #2563eb; background: #eff6ff; }
+  #drop input { display: none; }
+  #fileList { list-style: none; padding: 0; margin: 16px 0 0; }
+  #fileList li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    margin-bottom: 6px;
+    font-size: 0.95rem;
+    word-break: break-all;
+  }
+  #fileList button.remove {
+    background: none;
+    color: #b91c1c;
+    width: auto;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: 1.1rem;
+    line-height: 1;
+  }
+  #fileList button.remove:hover { background: #fee2e2; }
+  .option { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 0.95rem; }
+  button.primary {
+    background: #2563eb;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 1rem;
+    cursor: pointer;
+    width: 100%;
+    margin-top: 20px;
+  }
+  button.primary:disabled { background: #9ca3af; cursor: default; }
+  #status { margin-top: 16px; font-size: 0.95rem; min-height: 1.2em; }
+  #status.error { color: #b91c1c; }
+  footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e5e7eb; text-align: center; font-size: 0.85rem; color: #6b7280; }
+  footer a { color: #2563eb; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>A4 Seite vervielfachen</h1>
+  <p class="hint">
+    Lade eine oder mehrere PDFs mit A4-Seiten hoch. Jede Seite wird auf einer neuen A4-Seite
+    viermal (2 × 2) angeordnet. Die Kopien sind dabei halb so groß wie das Original.
+    Du wählst unten, ob alle Dateien in einer PDF oder jede in einer eigenen PDF landen.
+  </p>
+
+  <label id="drop">
+    <div>PDFs hier ablegen oder klicken zum Auswählen</div>
+    <input type="file" id="file" accept="application/pdf,.pdf" multiple>
+  </label>
+
+  <ul id="fileList"></ul>
+
+  <div class="option">
+    <label><input type="radio" name="mode" value="combined" checked> Gemeinsame PDF</label>
+    <label><input type="radio" name="mode" value="perFile"> Eine PDF pro Datei</label>
+  </div>
+
+  <label class="option">
+    <input type="checkbox" id="cut" checked>
+    Schnittlinien einzeichnen
+  </label>
+
+  <button id="run" class="primary" disabled>PDF erstellen &amp; herunterladen</button>
+  <div id="status"></div>
+
+  <footer>
+    Copyright 2026 · <a href="https://github.com/tonfehler" target="_blank" rel="noopener">https://github.com/tonfehler</a>
+  </footer>
+</div>
+
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script>
+  const { PDFDocument, rgb } = PDFLib;
+
+  // A4 in PDF-Punkten (72 pt = 1 inch)
+  const A4_W = 595.28;
+  const A4_H = 841.89;
+  const CELL_W = A4_W / 2;
+  const CELL_H = A4_H / 2;
+
+  const fileInput = document.getElementById('file');
+  const drop = document.getElementById('drop');
+  const fileListEl = document.getElementById('fileList');
+  const cutCheckbox = document.getElementById('cut');
+  const runBtn = document.getElementById('run');
+  const statusEl = document.getElementById('status');
+
+  // Liste der ausgewählten Dateien: { name, bytes }
+  let files = [];
+
+  function setStatus(msg, isError = false) {
+    statusEl.textContent = msg;
+    statusEl.className = isError ? 'error' : '';
+  }
+
+  function isPdf(file) {
+    return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  }
+
+  function renderList() {
+    fileListEl.innerHTML = '';
+    files.forEach((f, index) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = f.name;
+      const remove = document.createElement('button');
+      remove.className = 'remove';
+      remove.title = 'Entfernen';
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        files.splice(index, 1);
+        renderList();
+      });
+      li.append(name, remove);
+      fileListEl.appendChild(li);
+    });
+    runBtn.disabled = files.length === 0;
+  }
+
+  async function addFiles(fileList) {
+    const selected = Array.from(fileList || []);
+    if (selected.length === 0) return;
+
+    const rejected = selected.filter((f) => !isPdf(f));
+    const accepted = selected.filter(isPdf);
+
+    for (const file of accepted) {
+      files.push({ name: file.name, bytes: await file.arrayBuffer() });
+    }
+    renderList();
+
+    if (rejected.length > 0) {
+      setStatus(`${rejected.length} Datei(en) übersprungen, da keine PDF.`, true);
+    } else {
+      setStatus('');
+    }
+  }
+
+  // Baut eine PDF aus der übergebenen Dateiliste
+  async function createOutput(list) {
+    const out = await PDFDocument.create();
+
+    for (const f of list) {
+      // Alle Seiten der Quelldatei als einbettbare Objekte laden
+      const embedded = await out.embedPdf(f.bytes);
+      if (embedded.length === 0) throw new Error(`"${f.name}" enthält keine Seiten.`);
+
+      for (const page of embedded) {
+        const outPage = out.addPage([A4_W, A4_H]);
+
+        // Auf eine Zelle (halbe A4-Seite) skalieren, Seitenverhältnis bleibt erhalten
+        const scale = Math.min(CELL_W / page.width, CELL_H / page.height);
+        const w = page.width * scale;
+        const h = page.height * scale;
+
+        // 4 Kopien: oben links, oben rechts, unten links, unten rechts
+        for (let i = 0; i < 4; i++) {
+          const col = i % 2;
+          const row = Math.floor(i / 2);
+          const x = col * CELL_W + (CELL_W - w) / 2;
+          // PDF-Koordinaten: y=0 ist unten
+          const y = A4_H - (row + 1) * CELL_H + (CELL_H - h) / 2;
+          outPage.drawPage(page, { x, y, width: w, height: h });
+        }
+
+        if (cutCheckbox.checked) {
+          const lineStyle = { thickness: 0.5, color: rgb(0.6, 0.6, 0.6), dashArray: [4, 4] };
+          outPage.drawLine({ start: { x: CELL_W, y: 0 }, end: { x: CELL_W, y: A4_H }, ...lineStyle });
+          outPage.drawLine({ start: { x: 0, y: CELL_H }, end: { x: A4_W, y: CELL_H }, ...lineStyle });
+        }
+      }
+    }
+
+    return out.save();
+  }
+
+  function download(bytes, filename) {
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  runBtn.addEventListener('click', async () => {
+    if (files.length === 0) return;
+    runBtn.disabled = true;
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    try {
+      if (mode === 'combined') {
+        setStatus('Erstelle PDF …');
+        const bytes = await createOutput(files);
+        const filename = files.length === 1
+          ? files[0].name.replace(/\.pdf$/i, '') + '_4x.pdf'
+          : 'ausgabe_4x.pdf';
+        download(bytes, filename);
+      } else {
+        for (let i = 0; i < files.length; i++) {
+          setStatus(`Erstelle PDF ${i + 1} von ${files.length} …`);
+          const bytes = await createOutput([files[i]]);
+          download(bytes, files[i].name.replace(/\.pdf$/i, '') + '_4x.pdf');
+          // Kurze Pause, damit der Browser alle Downloads zulässt
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
+      setStatus('Fertig! Die PDF(s) wurden heruntergeladen.');
+    } catch (err) {
+      console.error(err);
+      setStatus('Fehler: ' + (err.message || err), true);
+    } finally {
+      runBtn.disabled = files.length === 0;
+    }
+  });
+
+  fileInput.addEventListener('change', async () => {
+    await addFiles(fileInput.files);
+    fileInput.value = ''; // erlaubt erneutes Auswählen derselben Datei
+  });
+
+  drop.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    drop.classList.add('over');
+  });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    addFiles(e.dataTransfer.files);
+  });
+</script>
+</body>
+</html>
