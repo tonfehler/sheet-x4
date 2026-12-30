@@ -137,13 +137,13 @@
 <script>
   const { PDFDocument, rgb } = PDFLib;
 
-  // A4 in PDF-Punkten (72 pt = 1 inch)
+  // A4 in PDF points (72 pt = 1 inch)
   const A4_W = 595.28;
   const A4_H = 841.89;
   const CELL_W = A4_W / 2;
   const CELL_H = A4_H / 2;
 
-  // Übersetzungen
+  // Translations
   const T = {
     de: {
       hint: 'Lade eine oder mehrere PDFs mit A4-Seiten hoch. Jede Seite wird auf einer neuen A4-Seite viermal (2 × 2) angeordnet. Die Kopien sind dabei halb so groß wie das Original. Du wählst unten, ob alle Dateien in einer PDF oder jede in einer eigenen PDF landen.',
@@ -186,7 +186,7 @@
     const stored = localStorage.getItem('lang');
     if (stored === 'de' || stored === 'en') lang = stored;
   } catch {
-    // localStorage nicht verfügbar (z. B. blockierte Cookies oder Sandbox)
+    // localStorage not available (e.g. blocked cookies or sandbox)
   }
 
   function t(key, ...args) {
@@ -194,7 +194,7 @@
     return typeof v === 'function' ? v(...args) : v;
   }
 
-  // Fehler mit übersetzbarem Status (bleibt beim Sprachwechsel korrekt)
+  // Error with a translatable status (stays correct when switching languages)
   class TranslationError extends Error {
     constructor(key, ...args) {
       super(t(key, ...args));
@@ -210,11 +210,11 @@
   const runBtn = document.getElementById('run');
   const statusEl = document.getElementById('status');
 
-  // Liste der ausgewählten Dateien: { name, bytes }
+  // List of selected files: { name, bytes }
   let files = [];
-  // Während der PDF-Erstellung sind Eingaben gesperrt
+  // Inputs are locked while the PDF is being created
   let busy = false;
-  // Aktuelle Statusmeldung, damit sie beim Sprachwechsel neu übersetzt wird
+  // Current status message so it can be re-translated on language change
   let statusState = null;
 
   function updateRunButton() {
@@ -307,29 +307,29 @@
     }
   }
 
-  // Baut eine PDF aus der übergebenen Dateiliste
+  // Builds a PDF from the given file list
   async function createOutput(list) {
     const out = await PDFDocument.create();
 
     for (const f of list) {
-      // Alle Seiten der Quelldatei als einbettbare Objekte laden
+      // Load all pages of the source file as embeddable objects
       const embedded = await out.embedPdf(f.bytes);
       if (embedded.length === 0) throw new TranslationError('noPages', f.name);
 
       for (const page of embedded) {
         const outPage = out.addPage([A4_W, A4_H]);
 
-        // Auf eine Zelle (halbe A4-Seite) skalieren, Seitenverhältnis bleibt erhalten
+        // Scale to one cell (half an A4 page), preserving the aspect ratio
         const scale = Math.min(CELL_W / page.width, CELL_H / page.height);
         const w = page.width * scale;
         const h = page.height * scale;
 
-        // 4 Kopien: oben links, oben rechts, unten links, unten rechts
+        // 4 copies: top left, top right, bottom left, bottom right
         for (let i = 0; i < 4; i++) {
           const col = i % 2;
           const row = Math.floor(i / 2);
           const x = col * CELL_W + (CELL_W - w) / 2;
-          // PDF-Koordinaten: y=0 ist unten
+          // PDF coordinates: y=0 is at the bottom
           const y = A4_H - (row + 1) * CELL_H + (CELL_H - h) / 2;
           outPage.drawPage(page, { x, y, width: w, height: h });
         }
@@ -361,7 +361,7 @@
     if (files.length === 0 || busy) return;
     setBusy(true);
     const mode = document.querySelector('input[name="mode"]:checked').value;
-    // Momentaufnahme, damit Änderungen an der Liste während der Erstellung nichts verändern
+    // Snapshot so changes to the list during creation have no effect
     const inputFiles = [...files];
     try {
       if (mode === 'combined') {
@@ -376,7 +376,7 @@
           setStatus('creatingN', [i + 1, inputFiles.length]);
           const bytes = await createOutput([inputFiles[i]]);
           download(bytes, inputFiles[i].name.replace(/\.pdf$/i, '') + '_4x.pdf');
-          // Kurze Pause, damit der Browser alle Downloads zulässt
+          // Short pause so the browser allows all downloads
           await new Promise((r) => setTimeout(r, 500));
         }
       }
@@ -395,10 +395,10 @@
 
   fileInput.addEventListener('change', async () => {
     await addFiles(fileInput.files);
-    fileInput.value = ''; // erlaubt erneutes Auswählen derselben Datei
+    fileInput.value = ''; // allows selecting the same file again
   });
 
-  // Zähler, damit dragleave über Kind-Elemente das Hervorheben nicht flackern lässt
+  // Counter so dragleave over child elements does not make the highlight flicker
   let dragDepth = 0;
   drop.addEventListener('dragenter', (e) => {
     e.preventDefault();
@@ -424,7 +424,7 @@
     });
   });
 
-  // Sprachumschaltung
+  // Language switching
   function applyLanguage() {
     document.documentElement.lang = lang;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
@@ -435,7 +435,7 @@
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     });
-    // Liste nicht neu aufbauen, sondern nur die Tooltips aktualisieren
+    // Don't rebuild the list, only update the tooltips
     document.querySelectorAll('#fileList button.remove').forEach((b) => {
       b.title = t('remove');
     });
@@ -448,7 +448,7 @@
       try {
         localStorage.setItem('lang', lang);
       } catch {
-        // localStorage nicht verfügbar
+        // localStorage not available
       }
       applyLanguage();
     });
