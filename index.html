@@ -40,7 +40,7 @@
     margin: 0;
   }
   .lang button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; padding-right: 104px; }
   .hint { color: #4b5563; margin: 0 0 24px; font-size: 0.95rem; line-height: 1.4; }
   #drop {
     display: block;
@@ -52,6 +52,7 @@
     transition: background 0.2s, border-color 0.2s;
   }
   #drop.over { border-color: #2563eb; background: #eff6ff; }
+  #drop.busy { opacity: 0.6; cursor: default; }
   #drop input { display: none; }
   #fileList { list-style: none; padding: 0; margin: 16px 0 0; }
   #fileList li {
@@ -76,6 +77,7 @@
     line-height: 1;
   }
   #fileList button.remove:hover { background: #fee2e2; }
+  #fileList button.remove:disabled { opacity: 0.4; cursor: default; background: none; }
   .option { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 0.95rem; }
   .option label { display: flex; align-items: center; gap: 6px; }
   button.primary {
@@ -99,8 +101,8 @@
 <body>
 <div class="card">
   <div class="lang">
-    <button type="button" data-lang="de">DE</button>
-    <button type="button" data-lang="en">EN</button>
+    <button type="button" data-lang="de" aria-pressed="true">DE</button>
+    <button type="button" data-lang="en" aria-pressed="false">EN</button>
   </div>
 
   <h1>sheet-x4</h1>
@@ -131,7 +133,7 @@
   </footer>
 </div>
 
-<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
 <script>
   const { PDFDocument, rgb } = PDFLib;
 
@@ -157,6 +159,8 @@
       skipped: (n) => `${n} Datei(en) übersprungen, da keine PDF.`,
       error: (m) => 'Fehler: ' + m,
       noPages: (name) => `"${name}" enthält keine Seiten.`,
+      readError: (n) => `${n} Datei(en) konnten nicht gelesen werden.`,
+      outputCombined: 'ausgabe_4x.pdf',
     },
     en: {
       hint: 'Upload one or more PDFs with A4 pages. Each page is placed four times (2 × 2) on a new A4 page. The copies are half the size of the original. Below you choose whether all files go into one PDF or each file gets its own PDF.',
@@ -172,15 +176,31 @@
       skipped: (n) => `${n} file(s) skipped, not a PDF.`,
       error: (m) => 'Error: ' + m,
       noPages: (name) => `"${name}" contains no pages.`,
+      readError: (n) => `${n} file(s) could not be read.`,
+      outputCombined: 'output_4x.pdf',
     },
   };
 
-  let lang = localStorage.getItem('lang') ||
-    ((navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en');
+  let lang = (navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en';
+  try {
+    const stored = localStorage.getItem('lang');
+    if (stored === 'de' || stored === 'en') lang = stored;
+  } catch {
+    // localStorage nicht verfügbar (z. B. blockierte Cookies oder Sandbox)
+  }
 
   function t(key, ...args) {
     const v = T[lang][key];
     return typeof v === 'function' ? v(...args) : v;
+  }
+
+  // Fehler mit übersetzbarem Status (bleibt beim Sprachwechsel korrekt)
+  class TranslationError extends Error {
+    constructor(key, ...args) {
+      super(t(key, ...args));
+      this.statusKey = key;
+      this.statusArgs = args;
+    }
   }
 
   const fileInput = document.getElementById('file');
@@ -192,8 +212,21 @@
 
   // Liste der ausgewählten Dateien: { name, bytes }
   let files = [];
+  // Während der PDF-Erstellung sind Eingaben gesperrt
+  let busy = false;
   // Aktuelle Statusmeldung, damit sie beim Sprachwechsel neu übersetzt wird
   let statusState = null;
+
+  function updateRunButton() {
+    runBtn.disabled = busy || files.length === 0;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    fileInput.disabled = busy;
+    drop.classList.toggle('busy', busy);
+    renderList();
+  }
 
   function renderStatus() {
     if (!statusState) {
@@ -226,17 +259,21 @@
       const name = document.createElement('span');
       name.textContent = f.name;
       const remove = document.createElement('button');
+      remove.type = 'button';
       remove.className = 'remove';
       remove.title = t('remove');
       remove.textContent = '×';
+      remove.disabled = busy;
       remove.addEventListener('click', () => {
+        if (busy) return;
         files.splice(index, 1);
         renderList();
+        if (statusState && statusState.key === 'skipped') clearStatus();
       });
       li.append(name, remove);
       fileListEl.appendChild(li);
     });
-    runBtn.disabled = files.length === 0;
+    updateRunButton();
   }
 
   async function addFiles(fileList) {
@@ -246,12 +283,24 @@
     const rejected = selected.filter((f) => !isPdf(f));
     const accepted = selected.filter(isPdf);
 
-    for (const file of accepted) {
-      files.push({ name: file.name, bytes: await file.arrayBuffer() });
+    let readFailed = 0;
+    const loaded = await Promise.all(accepted.map(async (file) => {
+      try {
+        return { name: file.name, bytes: await file.arrayBuffer() };
+      } catch (err) {
+        console.error(err);
+        readFailed++;
+        return null;
+      }
+    }));
+    for (const f of loaded) {
+      if (f) files.push(f);
     }
     renderList();
 
-    if (rejected.length > 0) {
+    if (readFailed > 0) {
+      setStatus('readError', [readFailed], true);
+    } else if (rejected.length > 0) {
       setStatus('skipped', [rejected.length], true);
     } else {
       clearStatus();
@@ -265,7 +314,7 @@
     for (const f of list) {
       // Alle Seiten der Quelldatei als einbettbare Objekte laden
       const embedded = await out.embedPdf(f.bytes);
-      if (embedded.length === 0) throw new Error(t('noPages', f.name));
+      if (embedded.length === 0) throw new TranslationError('noPages', f.name);
 
       for (const page of embedded) {
         const outPage = out.addPage([A4_W, A4_H]);
@@ -309,22 +358,24 @@
   }
 
   runBtn.addEventListener('click', async () => {
-    if (files.length === 0) return;
-    runBtn.disabled = true;
+    if (files.length === 0 || busy) return;
+    setBusy(true);
     const mode = document.querySelector('input[name="mode"]:checked').value;
+    // Momentaufnahme, damit Änderungen an der Liste während der Erstellung nichts verändern
+    const inputFiles = [...files];
     try {
       if (mode === 'combined') {
         setStatus('creating');
-        const bytes = await createOutput(files);
-        const filename = files.length === 1
-          ? files[0].name.replace(/\.pdf$/i, '') + '_4x.pdf'
-          : 'ausgabe_4x.pdf';
+        const bytes = await createOutput(inputFiles);
+        const filename = inputFiles.length === 1
+          ? inputFiles[0].name.replace(/\.pdf$/i, '') + '_4x.pdf'
+          : t('outputCombined');
         download(bytes, filename);
       } else {
-        for (let i = 0; i < files.length; i++) {
-          setStatus('creatingN', [i + 1, files.length]);
-          const bytes = await createOutput([files[i]]);
-          download(bytes, files[i].name.replace(/\.pdf$/i, '') + '_4x.pdf');
+        for (let i = 0; i < inputFiles.length; i++) {
+          setStatus('creatingN', [i + 1, inputFiles.length]);
+          const bytes = await createOutput([inputFiles[i]]);
+          download(bytes, inputFiles[i].name.replace(/\.pdf$/i, '') + '_4x.pdf');
           // Kurze Pause, damit der Browser alle Downloads zulässt
           await new Promise((r) => setTimeout(r, 500));
         }
@@ -332,9 +383,13 @@
       setStatus('done');
     } catch (err) {
       console.error(err);
-      setStatus('error', [err.message || err], true);
+      if (err && err.statusKey) {
+        setStatus(err.statusKey, err.statusArgs, true);
+      } else {
+        setStatus('error', [err && err.message ? err.message : String(err)], true);
+      }
     } finally {
-      runBtn.disabled = files.length === 0;
+      setBusy(false);
     }
   });
 
@@ -343,15 +398,30 @@
     fileInput.value = ''; // erlaubt erneutes Auswählen derselben Datei
   });
 
-  drop.addEventListener('dragover', (e) => {
+  // Zähler, damit dragleave über Kind-Elemente das Hervorheben nicht flackern lässt
+  let dragDepth = 0;
+  drop.addEventListener('dragenter', (e) => {
     e.preventDefault();
+    if (busy) return;
+    dragDepth++;
     drop.classList.add('over');
   });
-  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('dragover', (e) => {
+    e.preventDefault();
+  });
+  drop.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) drop.classList.remove('over');
+  });
   drop.addEventListener('drop', (e) => {
     e.preventDefault();
+    dragDepth = 0;
     drop.classList.remove('over');
-    addFiles(e.dataTransfer.files);
+    if (busy) return;
+    addFiles(e.dataTransfer.files).catch((err) => {
+      console.error(err);
+      setStatus('error', [err && err.message ? err.message : String(err)], true);
+    });
   });
 
   // Sprachumschaltung
@@ -361,16 +431,25 @@
       el.textContent = t(el.dataset.i18n);
     });
     document.querySelectorAll('.lang button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.lang === lang);
+      const active = b.dataset.lang === lang;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
     });
-    renderList();
+    // Liste nicht neu aufbauen, sondern nur die Tooltips aktualisieren
+    document.querySelectorAll('#fileList button.remove').forEach((b) => {
+      b.title = t('remove');
+    });
     renderStatus();
   }
 
   document.querySelectorAll('.lang button').forEach((b) => {
     b.addEventListener('click', () => {
       lang = b.dataset.lang;
-      localStorage.setItem('lang', lang);
+      try {
+        localStorage.setItem('lang', lang);
+      } catch {
+        // localStorage nicht verfügbar
+      }
       applyLanguage();
     });
   });

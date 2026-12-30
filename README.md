@@ -29,6 +29,7 @@ Each uploaded PDF is embedded page by page with pdf-lib. For every page, a new A
 ## Files
 
 - `index.html`: the complete web app (HTML, CSS and JavaScript in one file)
+- `README.md`: this documentation
 
 ## Copyright
 
